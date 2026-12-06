@@ -2,6 +2,8 @@ const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 
 const read = (file) => readFileSync(join(__dirname, file), 'utf8');
+const arena = readFileSync(join(__dirname, 'src', 'arena.webp')).toString('base64');
+const styles = read('src/styles.css').replace('url("arena.webp")', () => 'url("data:image/webp;base64,' + arena + '")');
 const fighterArt = {};
 for (const fighter of ['courier', 'boxer', 'acrobat', 'robot']) {
   fighterArt[fighter] = {};
@@ -11,7 +13,7 @@ for (const fighter of ['courier', 'boxer', 'acrobat', 'robot']) {
   }
 }
 const html = read('src/index.html')
-  .replace('<!-- STYLES -->', () => '<style>\n' + read('src/styles.css') + '\n</style>')
+  .replace('<!-- STYLES -->', () => '<style>\n' + styles + '\n</style>')
   .replace('<!-- SCRIPTS -->', () => '<script>\n' +
     'const fighterArt = ' + JSON.stringify(fighterArt) + ';\n' +
     ['src/game.js', 'src/words.js', 'src/app.js'].map(read).join('\n\n') + '\n</script>');

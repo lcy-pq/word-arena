@@ -97,11 +97,11 @@ function home() {
     <div class="intro-copy">
       <p class="eyebrow"><span></span> 课堂 · 双人对战</p>
       <h1>词力<span>格斗</span></h1>
-      <p>两位选手同时答题。答对就出拳，答对三题可放大招，先击倒对手获胜。</p>
+      <p>双人同屏，答对就出拳。先击倒对手获胜。</p>
     </div>
     <div class="hero-ring" aria-hidden="true">
       <div class="hero-left">${fighterImage('courier')}</div>
-      <span>VS</span>
+      <span class="hero-medallion">VS</span>
       <div class="hero-right">${fighterImage('boxer')}</div>
     </div>
   </section>
@@ -257,13 +257,12 @@ function play() {
   </div>
   <section class="scoreboard panel" aria-label="对局进度">
     ${players.map(({ color, skin, name }, side) => `<div class="score-row ${color}" data-score="${side}">
-      <div class="score-name"><strong>${sanitize(name)}</strong><span>${fighters[skin].name}</span></div>
+      <div class="score-name"><span class="player-tag">P${side + 1}</span><strong>${sanitize(name)}</strong><span>${fighters[skin].name}</span></div>
       <div class="meter" role="progressbar" aria-label="${sanitize(name)}的生命值" aria-valuemin="0" aria-valuemax="${match.maxHp}"
-        aria-valuenow="${match.maxHp}"><span class="fill"></span></div>
-      <strong class="hp-number">${match.maxHp}</strong></div>`).join('')}
+        aria-valuenow="${match.maxHp}"><span class="hp-trail"></span><span class="fill"></span></div>
+      <div class="hp-total"><strong class="hp-number">${match.maxHp}</strong><span> / ${match.maxHp}</span></div></div>`).join('')}
   </section>
   <section class="ring" aria-label="人物擂台">
-    <div class="ring-floor"></div>
     <div class="ring-light"></div>
     <div class="ring-flag" id="round-call" aria-live="polite"></div>
     ${players.map(({ color, skin }, side) => `<div class="fighter-slot ${color}" data-fighter="${side}">
@@ -280,8 +279,9 @@ function play() {
     <div class="answers">${Array.from(keys[side], (key, index) => `<button class="answer" data-side="${side}" data-answer="${index}" disabled>
       <kbd>${key}</kbd><span></span></button>`).join('')}</div>
     <div class="feedback" aria-live="polite"></div>
-    <div class="special-row"><button class="special" data-action="special" data-side="${side}" disabled>${fighters[players[side].skin].special}
-      <kbd>${side === 0 ? 'G' : 'H'}</kbd><span></span></button>
+    <div class="special-row"><button class="special" data-action="special" data-side="${side}" disabled>
+      <span class="special-pips" aria-hidden="true"><i></i><i></i><i></i></span>${fighters[players[side].skin].special}
+      <kbd>${side === 0 ? 'G' : 'H'}</kbd><span class="special-count"></span></button>
       <span class="combo"></span></div>
   </section>`).join('')}</div>
   <footer>连对伤害 100 / 150 / 220 <span>·</span> 答错给对手回血 100 <span>·</span> 答对 3 次可放大招</footer>`);
@@ -336,9 +336,10 @@ function updateBattle(time) {
     }
     const special = panel.querySelector('.special');
     special.disabled = !playing || player.charge !== 3;
-    special.querySelector('span').textContent = player.charge + '/3';
+    special.dataset.charge = player.charge;
+    special.querySelector('.special-count').textContent = player.charge + '/3';
     panel.querySelector('.combo').textContent = '连击 ×' + player.streak + ' · ' + (player.shield ? '护盾就绪' : '护盾已破');
-    row.querySelector('.fill').style.width = player.hp / match.maxHp * 100 + '%';
+    row.querySelector('.meter').style.setProperty('--health', player.hp / match.maxHp * 100 + '%');
     row.querySelector('.meter').setAttribute('aria-valuenow', player.hp);
     row.querySelector('.hp-number').textContent = player.hp;
   });
@@ -356,9 +357,12 @@ function animateFight({ type, side, amount, shielded }) {
   pose(slot, type === 'special' ? 'super-punch' : 'punching');
   pose(opponent, shielded ? 'shielding' : 'hit');
   floatOver(opponent, shielded ? '护盾破裂' : '−' + amount, shielded ? 'blocked' : 'damage');
+  if (!shielded) floatOver(opponent, '', 'hit-spark');
   if (type === 'special') {
     floatOver(slot, fighters[players[side].skin].special, 'special-name');
     floatOver(opponent, '', 'burst');
+  } else if (match.players[side].streak > 1) {
+    floatOver(slot, '连击 ×' + match.players[side].streak, 'streak');
   }
 }
 

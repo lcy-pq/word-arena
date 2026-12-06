@@ -33,3 +33,4 @@ Start-Process .\dist\index.html
 课堂场景与玩法研究参考了 [第一版开源项目](https://github.com/lcy-pq/word-arena) 和 [第二版试玩页](https://jiegex.com/word-arena/)。
 
 四名角色的立绘采用内置图像生成工具制作，保存在 `src/fighters/`。先生成透明底的四人备战图集，再为同一角色生成前手直拳动作，构建时将 WebP 资产嵌入 HTML。
+拳馆布景 `src/arena.webp` 同样嵌入离线文件。画面以空旷的复古地下拳馆为主题，用透视地板、围绳和两侧的翡翠绿、暖铜色灯光衬托人物。
