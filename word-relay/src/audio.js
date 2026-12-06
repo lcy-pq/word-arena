@@ -9,6 +9,15 @@ const BoutAudio = (context) => {
   master.gain.value = 0.84;
   compressor.connect(master).connect(context.destination);
 
+  const musicLevel = 0.28;
+  const music = context.createGain();
+  music.gain.value = musicLevel;
+  music.connect(compressor);
+  let decodedTheme;
+  let playingTheme;
+  let themeOffset = 0;
+  let themeWanted = false;
+
   const noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.65), context.sampleRate);
   const samples = noise.getChannelData(0);
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
@@ -71,10 +80,50 @@ const BoutAudio = (context) => {
     notes(notes, level, spacing, delay = 0) {
       notes.forEach((note, index) => tone(compressor, context.currentTime + delay + index * spacing, 0.13, level, note));
     },
+    playMusic(encoded) {
+      themeWanted = true;
+      decodedTheme ||= context.decodeAudioData(Uint8Array.from(atob(encoded), (byte) => byte.charCodeAt(0)).buffer)
+        .catch(() => null);
+      return decodedTheme.then((buffer) => {
+        if (!buffer || !themeWanted || playingTheme) return;
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        const started = context.currentTime;
+        gain.gain.setValueAtTime(0, started);
+        gain.gain.linearRampToValueAtTime(1, started + 0.029);
+        source.buffer = buffer;
+        source.loop = true;
+        source.connect(gain).connect(music);
+        source.onended = () => {
+          source.disconnect();
+          gain.disconnect();
+        };
+        source.start(started, themeOffset);
+        playingTheme = { source, gain, started };
+      });
+    },
+    stopMusic(reset = false) {
+      themeWanted = false;
+      if (playingTheme) {
+        const { source, gain, started } = playingTheme;
+        const now = context.currentTime;
+        themeOffset = (themeOffset + now - started) % source.buffer.duration;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0, now, 0.009);
+        source.stop(now + 0.04);
+        playingTheme = null;
+      }
+      if (reset) themeOffset = 0;
+    },
     punch({ side, streak, special, shielded }) {
       const start = context.currentTime + 0.008;
       const travel = special ? 0.185 : 0.139;
       const contact = start + travel;
+      if (playingTheme) {
+        music.gain.cancelScheduledValues(start);
+        music.gain.setTargetAtTime(special ? 0.17 : 0.21, contact, 0.009);
+        music.gain.setTargetAtTime(musicLevel, contact + 0.09, 0.075);
+      }
       const glove = channels[side];
       const opponent = channels[1 - side];
       const variation = 0.92 + Math.random() * 0.16;

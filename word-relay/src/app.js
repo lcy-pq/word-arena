@@ -20,8 +20,6 @@ let match;
 let players;
 let views;
 let matchTimer;
-let musicTimer;
-let musicStep = 0;
 let sound = false;
 let audio;
 let audioMixer;
@@ -268,22 +266,14 @@ function beep(type) {
   soundOutput()?.notes(notes[type], 0.10, 0.065, type === 'finish' ? 0.4 : 0);
 }
 
-function stopMusic() {
-  clearInterval(musicTimer);
-}
-
 function syncMusic() {
-  stopMusic();
-  if (!sound || screen !== 'battle' || match.pausedAt !== null || match.result) return;
-  const phrase = [110, 165, 110, 220, 98, 147, 98, 196, 130, 196, 130, 261, 123, 185, 123, 247];
-  musicTimer = setInterval(() => {
-    const note = phrase[musicStep++ % phrase.length];
-    soundOutput()?.notes([note, note * 2], 0.033, 0.015);
-  }, 200);
+  if (sound && screen === 'battle' && match.pausedAt === null && !match.result) soundOutput()?.playMusic(arenaTheme);
+  else audioMixer?.stopMusic();
 }
 
 function play() {
   clearInterval(matchTimer);
+  audioMixer?.stopMusic(true);
   if (dialog.open) dialog.close();
   missedPages = [0, 0];
   const list = selectedList();
@@ -435,7 +425,7 @@ function floatOver(slot, text, state) {
 
 function endBattle(call) {
   clearInterval(matchTimer);
-  stopMusic();
+  audioMixer?.stopMusic(true);
   if (dialog.open) dialog.close();
   if (match.result.stopped) {
     results();
@@ -469,7 +459,7 @@ function pause() {
   const time = performance.now();
   if (time < match.started || match.result || match.pausedAt !== null) return;
   match.pause(time);
-  stopMusic();
+  audioMixer?.stopMusic();
   updateBattle(time);
   if (!match.result) dialog.showModal();
 }
