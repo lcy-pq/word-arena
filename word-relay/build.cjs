@@ -16,6 +16,6 @@ const html = read('src/index.html')
   .replace('<!-- STYLES -->', () => '<style>\n' + styles + '\n</style>')
   .replace('<!-- SCRIPTS -->', () => '<script>\n' +
     'const fighterArt = ' + JSON.stringify(fighterArt) + ';\n' +
-    ['src/game.js', 'src/words.js', 'src/app.js'].map(read).join('\n\n') + '\n</script>');
+    ['src/game.js', 'src/words.js', 'src/audio.js', 'src/app.js'].map(read).join('\n\n') + '\n</script>');
 mkdirSync(join(__dirname, 'dist'), { recursive: true });
 writeFileSync(join(__dirname, 'dist/index.html'), html);

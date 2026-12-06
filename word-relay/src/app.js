@@ -24,6 +24,7 @@ let musicTimer;
 let musicStep = 0;
 let sound = false;
 let audio;
+let audioMixer;
 let warningTimer;
 
 const sanitize = (value) => String(value).replace(/[&<>"']/g,
@@ -106,7 +107,7 @@ function home() {
       <p>双人同屏，答对就出拳。</p>
       <div class="title-actions">
         <button class="primary" data-action="setup">开始对战 <span aria-hidden="true">↗</span></button>
-        <button class="ghost" data-action="lists">词表管理</button>
+        <button class="ghost" data-action="lists">词库管理</button>
       </div>
     </div>
     <div class="hero-cast" aria-hidden="true">
@@ -175,7 +176,7 @@ function listsPage() {
   const count = Math.ceil(filtered.length / pageSize);
   listPage = Math.min(listPage, Math.max(0, count - 1));
   display('lists', `<div class="page-heading">
-    <h1>词表管理</h1>
+    <h1>词库管理</h1>
     <button class="ghost" data-action="home">返回首页</button>
   </div><div class="actions list-actions">
     <button class="primary" data-action="new">新建词表</button>
@@ -198,7 +199,7 @@ function editorPage(id) {
   const editing = list?.grade === '自定义';
   display('editor', `<div class="page-heading">
     <h1>${editing ? '编辑词表' : list ? '复制词表' : '新建词表'}</h1>
-    <button class="ghost" data-action="lists">返回词表</button>
+    <button class="ghost" data-action="lists">返回词库</button>
   </div><form id="list-form" class="panel editor-panel" data-id="${editing ? sanitize(id) : ''}">
     <label>词表名称<input name="name" maxlength="40" required value="${sanitize(list ? list.name + (editing ? '' : '（副本）') : '')}"></label>
     <label>中英词对<textarea name="words" required rows="12" spellcheck="false"
@@ -246,32 +247,25 @@ function exportLists() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function tones(notes, volume, spacing) {
+function soundOutput() {
   if (!sound) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) return;
   try {
-    audio ||= new Audio();
+    if (!audioMixer) {
+      audio ||= new Audio();
+      audioMixer = BoutAudio(audio);
+    }
     if (audio.state === 'suspended') audio.resume().catch(() => {});
-    notes.forEach((note, index) => {
-      const start = audio.currentTime + index * spacing;
-      const oscillator = audio.createOscillator();
-      const gain = audio.createGain();
-      oscillator.frequency.value = note;
-      gain.gain.setValueAtTime(volume, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
-      oscillator.connect(gain).connect(audio.destination);
-      oscillator.start(start);
-      oscillator.stop(start + 0.14);
-    });
+    return audioMixer;
   } catch {
     // 浏览器缺少可用音频设备时，仍可正常完成比赛。
   }
 }
 
 function beep(type) {
-  const notes = { correct: [330, 495], wrong: [228, 173], special: [165, 247, 330, 660], finish: [330, 440, 550, 660] };
-  tones(notes[type], 0.12, 0.065);
+  const notes = { ready: [330, 495], wrong: [228, 173], finish: [330, 440, 550, 660] };
+  soundOutput()?.notes(notes[type], 0.10, 0.065, type === 'finish' ? 0.4 : 0);
 }
 
 function stopMusic() {
@@ -284,7 +278,7 @@ function syncMusic() {
   const phrase = [110, 165, 110, 220, 98, 147, 98, 196, 130, 196, 130, 261, 123, 185, 123, 247];
   musicTimer = setInterval(() => {
     const note = phrase[musicStep++ % phrase.length];
-    tones([note, note * 2], 0.035, 0.015);
+    soundOutput()?.notes([note, note * 2], 0.033, 0.015);
   }, 200);
 }
 
@@ -400,6 +394,7 @@ function animateFight({ type, side, amount, shielded }) {
     if (amount) floatOver(slot, '+' + amount, 'healing');
     return;
   }
+  soundOutput()?.punch({ side, streak: match.players[side].streak, special: type === 'special', shielded });
   const opponent = views[1 - side].slot;
   pose(slot, type === 'special' ? 'super-punch' : 'punching');
   pose(opponent, shielded ? 'shielding' : 'hit');
@@ -459,14 +454,14 @@ function answer(side, index) {
   const time = performance.now();
   if (screen !== 'battle' || match.result || time < match.started) return;
   const feedback = match.answer(side, index, time);
-  if (feedback) beep(feedback.correct ? 'correct' : 'wrong');
+  if (feedback && !feedback.correct) beep('wrong');
   updateBattle(time);
 }
 
 function special(side) {
   const time = performance.now();
   if (screen !== 'battle' || match.result || time < match.started) return;
-  if (match.special(side, time)) beep('special');
+  match.special(side, time);
   updateBattle(time);
 }
 
@@ -584,8 +579,9 @@ document.addEventListener('click', async (event) => {
     case 'special': special(Number(side)); break;
     case 'sound':
       sound = !sound;
+      audioMixer?.mute(!sound);
       updateSoundButtons();
-      if (sound) beep('correct');
+      if (sound) beep('ready');
       syncMusic();
       break;
     case 'fullscreen':
