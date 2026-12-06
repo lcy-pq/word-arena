@@ -38,14 +38,15 @@ const Relay = (() => {
     return result;
   }
 
-  function createMatch(words, { target, seconds, mode }, now, random = Math.random) {
+  function createMatch(words, { maxHp, seconds, mode }, now, random = Math.random) {
     const entries = validateWords(words);
     const players = Array.from({ length: 2 }, () => ({
-      score: 0, streak: 0, best: 0, charge: 0, guard: true,
-      correct: 0, wrong: 0, timeouts: 0, missed: new Map(),
+      hp: maxHp, streak: 0, best: 0, charge: 0, shield: true,
+      correct: 0, wrong: 0, timeouts: 0, damage: 0, missed: new Map(),
       deck: [], question: null, deadline: Infinity, nextAt: 0, feedback: null
     }));
-    const match = { players, target, seconds, started: now, pausedAt: null, pausedFor: 0, result: null };
+    const match = { players, maxHp, seconds, started: now, pausedAt: null, pausedFor: 0, result: null, events: [] };
+    const damageByStreak = [100, 150, 220];
 
     function deal(side, time) {
       const player = players[side];
@@ -75,12 +76,22 @@ const Relay = (() => {
 
     function finish(time, stopped = false) {
       const [left, right] = players;
-      if (!stopped && Math.max(left.score, right.score) < target) return;
+      if (!stopped && Math.min(left.hp, right.hp) > 0) return;
       match.result = {
-        winner: left.score === right.score ? null : Number(right.score > left.score),
+        winner: left.hp === right.hp ? null : Number(right.hp > left.hp),
         duration: Math.max(0, (match.pausedAt ?? time) - now - match.pausedFor),
         stopped
       };
+    }
+
+    function strike(side, amount, special = false) {
+      const target = players[1 - side];
+      const before = target.hp;
+      const shielded = !special && target.shield && amount >= before;
+      if (shielded) target.shield = false;
+      target.hp = shielded ? 1 : Math.max(0, before - amount);
+      players[side].damage += before - target.hp;
+      match.events.push({ type: special ? 'special' : 'strike', side, amount: before - target.hp, shielded });
     }
 
     function score(side, choice, time) {
@@ -92,17 +103,18 @@ const Relay = (() => {
         player.streak++;
         player.best = Math.max(player.best, player.streak);
         player.charge = Math.min(3, player.charge + 1);
-        player.score += Math.min(3, player.streak);
+        strike(side, damageByStreak[Math.min(3, player.streak) - 1]);
       } else {
         if (choice === null) player.timeouts++;
         else player.wrong++;
         player.streak = 0;
         player.missed.set(player.question.word.en, player.question.word);
-        if (player.guard) player.guard = false;
-        else opponent.score++;
+        const before = opponent.hp;
+        opponent.hp = Math.min(maxHp, opponent.hp + 100);
+        match.events.push({ type: 'heal', side: 1 - side, amount: opponent.hp - before });
       }
       player.feedback = { choice, correct };
-      player.nextAt = time + 850;
+      player.nextAt = time + 650;
     }
 
     function tick(time) {
@@ -126,19 +138,20 @@ const Relay = (() => {
     return Object.assign(match, {
       tick,
       answer(side, choice, time) {
-        tick(time);
         const player = players[side];
-        if (match.pausedAt !== null || match.result || player.feedback ||
+        const question = player.question;
+        tick(time);
+        if (match.pausedAt !== null || match.result || player.feedback || player.question !== question ||
             !Number.isInteger(choice) || choice < 0 || choice > 3) return null;
         score(side, choice, time);
         finish(time);
         return player.feedback;
       },
-      boost(side, time) {
+      special(side, time) {
         tick(time);
         if (match.pausedAt !== null || match.result || players[side].charge !== 3) return false;
         players[side].charge = 0;
-        players[side].score += 3;
+        strike(side, 300, true);
         finish(time);
         return true;
       },

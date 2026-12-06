@@ -3,16 +3,24 @@ const dialog = document.querySelector('#pause-dialog');
 const notice = document.querySelector('#notice');
 const soundButton = document.querySelector('[data-action="sound"]');
 const listKey = 'word-relay.lists';
-const skins = { kite: '风筝', sail: '帆船', orbit: '轨道', spark: '火花' };
-const keys = ['QWER', 'UIOP'];
-const settings = { list: builtinLists[0].id, mode: 'en', seconds: 10, target: 20,
-  left: '', right: '', leftSkin: 'kite', rightSkin: 'sail' };
+const fighters = {
+  courier: { name: '疾风信使', special: '回旋疾拳' },
+  boxer: { name: '红岩拳手', special: '重拳风暴' },
+  acrobat: { name: '紫燕', special: '燕返连击' },
+  robot: { name: '发条阿金', special: '发条重击' }
+};
+const keys = ['ASDF', 'JKL;'];
+const settings = { list: builtinLists[0].id, mode: 'en', seconds: 10, maxHp: 2000,
+  left: '', right: '', leftSkin: 'courier', rightSkin: 'boxer' };
 let custom = [];
+let listFilter = '全部';
 let screen = 'home';
 let match;
 let players;
 let views;
 let matchTimer;
+let musicTimer;
+let musicStep = 0;
 let sound = false;
 let audio;
 let warningTimer;
@@ -56,7 +64,7 @@ function display(next, html) {
   screen = next;
   app.innerHTML = html;
   app.className = next;
-  const playing = screen === 'race';
+  const playing = screen === 'battle';
   document.querySelector('[data-action="lists"]').disabled = playing;
   document.querySelector('[data-action="home"]').disabled = playing;
   window.scrollTo(0, 0);
@@ -68,17 +76,17 @@ function choices(name, options) {
     <span>${label}</span></label>`).join('');
 }
 
-function racer(icon, extra = '') {
-  return `<span class="racer ${icon} ${extra}" aria-hidden="true"></span>`;
+function fighterImage(id, pose = 'idle') {
+  return `<img class="fighter-img fighter-${pose}" src="${fighterArt[id][pose]}" alt="" draggable="false">`;
 }
 
 function playerSetup(side, name) {
   return `<fieldset class="entrant ${side}">
     <legend><span class="side-dot"></span>${name}</legend>
     <input aria-label="${name}名字" name="${side}" maxlength="16" value="${sanitize(settings[side])}" placeholder="${name}">
-    <div class="skins" aria-label="${name}图标">${Object.entries(skins).map(([id, label]) =>
-    `<label class="skin" title="${label}"><input type="radio" name="${side}Skin" aria-label="${label}" value="${id}"
-      ${settings[side + 'Skin'] === id ? 'checked' : ''}><span>${racer(id)}</span></label>`).join('')}</div>
+    <div class="skins" aria-label="${name}角色">${Object.entries(fighters).map(([id, fighter]) =>
+    `<label class="skin"><input type="radio" name="${side}Skin" aria-label="${fighter.name}" value="${id}"
+      ${settings[side + 'Skin'] === id ? 'checked' : ''}><span>${fighterImage(id)}<b>${fighter.name}</b></span></label>`).join('')}</div>
   </fieldset>`;
 }
 
@@ -88,14 +96,13 @@ function home() {
   display('home', `<section class="intro">
     <div class="intro-copy">
       <p class="eyebrow"><span></span> 课堂 · 双人对战</p>
-      <h1>词力<span>接力</span></h1>
-      <p>两位选手，各答各的题。答对推进能量，率先抵达终点获胜。</p>
+      <h1>词力<span>格斗</span></h1>
+      <p>两位选手同时答题。答对就出拳，答对三题可放大招，先击倒对手获胜。</p>
     </div>
-    <div class="hero-track" aria-hidden="true">
-      <div class="finish-stripe"></div>
-      <div class="hero-lane left"><i></i>${racer('kite')}</div>
-      <div class="hero-lane right"><i></i>${racer('sail')}</div>
-      <span class="track-start">START</span><span class="track-end">FINISH</span>
+    <div class="hero-ring" aria-hidden="true">
+      <div class="hero-left">${fighterImage('courier')}</div>
+      <span>VS</span>
+      <div class="hero-right">${fighterImage('boxer')}</div>
     </div>
   </section>
   <form id="settings-form" class="setup">
@@ -109,8 +116,8 @@ function home() {
         [['en', '英 → 中'], ['zh', '中 → 英'], ['mix', '混合']])}</div></fieldset>
       <fieldset><legend>每题限时</legend><div class="choices">${choices('seconds',
         [[5, '5 秒'], [8, '8 秒'], [10, '10 秒'], [15, '15 秒'], [0, '不限时']])}</div></fieldset>
-      <fieldset><legend>对局长度</legend><div class="choices">${choices('target',
-        [[12, '快局'], [20, '标准'], [28, '长局']])}</div></fieldset>
+      <fieldset><legend>对局长度</legend><div class="choices">${choices('maxHp',
+        [[1200, '短局'], [2000, '标准'], [3000, '长局']])}</div></fieldset>
     </section>
     <section class="panel lineup">
       <div class="panel-title"><h2>选手准备</h2></div>
@@ -132,11 +139,13 @@ function listsPage() {
     <button class="ghost" data-action="export" ${custom.length ? '' : 'disabled'}>导出自定义词表</button>
     <input id="import" type="file" accept=".json,.txt,.csv,.tsv" hidden>
   </div>
-  <div class="library">${lists().map((list) => `<article class="panel list-card">
+  <div class="actions list-filters" aria-label="按词表类别筛选">${['全部', '基础', '进阶', '自定义'].map((filter) =>
+    `<button class="ghost filter" data-action="filter" data-id="${filter}" aria-pressed="${filter === listFilter}">${filter}</button>`).join('')}</div>
+  <div class="library">${lists().filter((list) => listFilter === '全部' || list.grade === listFilter).map((list) => `<article class="panel list-card">
     <span>${list.grade} · ${list.words.length} 词</span><h2>${sanitize(list.name)}</h2>
     <p>${list.words.slice(0, 3).map((word) => sanitize(word.en)).join(' · ')}</p>
     <button class="ghost" data-action="edit" data-id="${sanitize(list.id)}">${list.grade === '自定义' ? '编辑' : '查看和复制'}</button>
-  </article>`).join('')}</div>`);
+  </article>`).join('') || '<p>这个类别还没有词表。</p>'}</div>`);
 }
 
 function editorPage(id) {
@@ -174,6 +183,7 @@ async function importFile(file) {
     if (!entries.length) throw new Error('文件中没有词表。');
     const imported = entries.map((entry) => ({ ...readList(entry), id: nextId() }));
     saveLists(custom.concat(imported));
+    listFilter = '自定义';
     if (screen === 'lists') listsPage();
   } catch (error) {
     message('导入失败。' + error.message);
@@ -185,25 +195,24 @@ function exportLists() {
     { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = '词力接力-词表.json';
+  link.download = '词力格斗-词表.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function beep(type) {
+function tones(notes, volume, spacing) {
   if (!sound) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) return;
   try {
     audio ||= new Audio();
     if (audio.state === 'suspended') audio.resume().catch(() => {});
-    const notes = { correct: [523, 784], wrong: [261, 196], boost: [392, 523, 784], finish: [523, 659, 784] }[type];
     notes.forEach((note, index) => {
-      const start = audio.currentTime + index * 0.07;
+      const start = audio.currentTime + index * spacing;
       const oscillator = audio.createOscillator();
       const gain = audio.createGain();
       oscillator.frequency.value = note;
-      gain.gain.setValueAtTime(0.12, start);
+      gain.gain.setValueAtTime(volume, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
       oscillator.connect(gain).connect(audio.destination);
       oscillator.start(start);
@@ -214,24 +223,55 @@ function beep(type) {
   }
 }
 
+function beep(type) {
+  const notes = { correct: [330, 495], wrong: [228, 173], special: [165, 247, 330, 660], finish: [330, 440, 550, 660] };
+  tones(notes[type], 0.12, 0.065);
+}
+
+function stopMusic() {
+  clearInterval(musicTimer);
+}
+
+function syncMusic() {
+  stopMusic();
+  if (!sound || screen !== 'battle' || match.pausedAt !== null || match.result) return;
+  const phrase = [110, 165, 110, 220, 98, 147, 98, 196, 130, 196, 130, 261, 123, 185, 123, 247];
+  musicTimer = setInterval(() => {
+    const note = phrase[musicStep++ % phrase.length];
+    tones([note, note * 2], 0.035, 0.015);
+  }, 200);
+}
+
 function play() {
   clearInterval(matchTimer);
+  if (dialog.open) dialog.close();
   const list = selectedList();
   players = [
     { name: settings.left.trim() || '左侧选手', skin: settings.leftSkin, color: 'left' },
     { name: settings.right.trim() || '右侧选手', skin: settings.rightSkin, color: 'right' }
   ];
   match = Relay.createMatch(list.words, settings, performance.now() + 2500);
-  display('race', `<div class="race-top">
-    <div><p class="eyebrow"><span></span> ${sanitize(list.name)} · 目标 ${match.target} 能量</p><h1>能量赛道</h1></div>
+  display('battle', `<div class="battle-top">
+    <div><p class="eyebrow"><span></span> ${sanitize(list.name)}</p><h1>词汇对决</h1></div>
     <button class="ghost" data-action="pause" disabled>暂停 <kbd>Esc</kbd></button>
   </div>
   <section class="scoreboard panel" aria-label="对局进度">
     ${players.map(({ color, skin, name }, side) => `<div class="score-row ${color}" data-score="${side}">
-      <div class="score-name">${racer(skin)}<strong>${sanitize(name)}</strong></div>
-      <div class="meter" role="progressbar" aria-label="${sanitize(name)}的能量" aria-valuemin="0" aria-valuemax="${match.target}"
-        aria-valuenow="0"><span class="fill"></span></div>
-      <strong class="score-number">0</strong></div>`).join('')}
+      <div class="score-name"><strong>${sanitize(name)}</strong><span>${fighters[skin].name}</span></div>
+      <div class="meter" role="progressbar" aria-label="${sanitize(name)}的生命值" aria-valuemin="0" aria-valuemax="${match.maxHp}"
+        aria-valuenow="${match.maxHp}"><span class="fill"></span></div>
+      <strong class="hp-number">${match.maxHp}</strong></div>`).join('')}
+  </section>
+  <section class="ring" aria-label="人物擂台">
+    <div class="ring-floor"></div>
+    <div class="ring-light"></div>
+    <div class="ring-flag" id="round-call" aria-live="polite"></div>
+    ${players.map(({ color, skin }, side) => `<div class="fighter-slot ${color}" data-fighter="${side}">
+      <div class="fighter-shadow"></div>
+      <div class="actor">
+        <div class="fighter-sprite">${fighterImage(skin)}${fighterImage(skin, 'punch')}</div>
+      </div>
+    </div>`).join('')}
   </section>
   <div class="duel">${players.map(({ color, name }, side) => `<section class="panel question-panel ${color}" data-player="${side}">
     <div class="question-top"><h2><span class="side-dot"></span>${sanitize(name)}</h2><strong class="time">准备</strong></div>
@@ -240,35 +280,34 @@ function play() {
     <div class="answers">${Array.from(keys[side], (key, index) => `<button class="answer" data-side="${side}" data-answer="${index}" disabled>
       <kbd>${key}</kbd><span></span></button>`).join('')}</div>
     <div class="feedback" aria-live="polite"></div>
-    <div class="boost-row"><button class="boost" data-action="boost" data-side="${side}" disabled>加速
-      <kbd>${side === 0 ? 'T' : 'Y'}</kbd><span></span></button>
+    <div class="special-row"><button class="special" data-action="special" data-side="${side}" disabled>${fighters[players[side].skin].special}
+      <kbd>${side === 0 ? 'G' : 'H'}</kbd><span></span></button>
       <span class="combo"></span></div>
   </section>`).join('')}</div>
-  <footer>连对得 1 / 2 / 3 能量 <span>·</span> 答对 3 次可加速 <span>·</span> 每人有一次失误保护</footer>`);
+  <footer>连对伤害 100 / 150 / 220 <span>·</span> 答错给对手回血 100 <span>·</span> 答对 3 次可放大招</footer>`);
   views = players.map((_, side) => {
     const panel = app.querySelector(`[data-player="${side}"]`);
     const row = app.querySelector(`[data-score="${side}"]`);
-    return { panel, row, question: null, feedback: undefined, answers: [...panel.querySelectorAll('.answer')] };
+    const slot = app.querySelector(`[data-fighter="${side}"]`);
+    return { panel, row, slot, question: null, feedback: undefined, answers: [...panel.querySelectorAll('.answer')] };
   });
   matchTimer = setInterval(() => {
     const time = performance.now();
     match.tick(time);
     updateBattle(time);
   }, 65);
+  syncMusic();
   updateBattle(performance.now());
 }
 
 function updateBattle(time) {
-  if (match.result) {
-    clearInterval(matchTimer);
-    if (dialog.open) dialog.close();
-    results();
-    beep('finish');
-    return;
-  }
   const ready = time >= match.started;
-  const playing = ready && match.pausedAt === null;
+  const playing = ready && match.pausedAt === null && !match.result;
   app.querySelector('[data-action="pause"]').disabled = !playing;
+  const call = app.querySelector('#round-call');
+  const stageText = !ready ? String(Math.ceil((match.started - time) / 1000)) :
+    time < match.started + 650 ? '开打' : '';
+  if (call.textContent !== stageText) call.textContent = stageText;
   match.players.forEach((player, side) => {
     const view = views[side];
     const { panel, row } = view;
@@ -292,41 +331,96 @@ function updateBattle(time) {
     });
     if (feedback !== view.feedback) {
       panel.querySelector('.feedback').textContent = !feedback ? '' : feedback.correct ?
-        '回答正确 +' + Math.min(3, player.streak) : feedback.choice === null ? '超时，已记录到错词' : '答错，已标出正确答案';
+        '答对，发动攻击' : feedback.choice === null ? '超时，对手回血' : '答错，对手回血';
       view.feedback = feedback;
     }
-    const boost = panel.querySelector('.boost');
-    boost.disabled = !playing || player.charge !== 3;
-    boost.querySelector('span').textContent = player.charge + '/3';
-    panel.querySelector('.combo').textContent = '连对 ' + player.streak + ' · ' + (player.guard ? '保护可用' : '保护已用');
-    const value = Math.min(player.score, match.target);
-    row.querySelector('.fill').style.width = value / match.target * 100 + '%';
-    row.querySelector('.meter').setAttribute('aria-valuenow', value);
-    row.querySelector('.score-number').textContent = value;
+    const special = panel.querySelector('.special');
+    special.disabled = !playing || player.charge !== 3;
+    special.querySelector('span').textContent = player.charge + '/3';
+    panel.querySelector('.combo').textContent = '连击 ×' + player.streak + ' · ' + (player.shield ? '护盾就绪' : '护盾已破');
+    row.querySelector('.fill').style.width = player.hp / match.maxHp * 100 + '%';
+    row.querySelector('.meter').setAttribute('aria-valuenow', player.hp);
+    row.querySelector('.hp-number').textContent = player.hp;
   });
+  for (const event of match.events.splice(0)) animateFight(event);
+  if (match.result) endBattle(call);
+}
+
+function animateFight({ type, side, amount, shielded }) {
+  const slot = views[side].slot;
+  if (type === 'heal') {
+    if (amount) floatOver(slot, '+' + amount, 'healing');
+    return;
+  }
+  const opponent = views[1 - side].slot;
+  pose(slot, type === 'special' ? 'super-punch' : 'punching');
+  pose(opponent, shielded ? 'shielding' : 'hit');
+  floatOver(opponent, shielded ? '护盾破裂' : '−' + amount, shielded ? 'blocked' : 'damage');
+  if (type === 'special') {
+    floatOver(slot, fighters[players[side].skin].special, 'special-name');
+    floatOver(opponent, '', 'burst');
+  }
+}
+
+function pose(slot, state) {
+  slot.classList.remove(state);
+  void slot.offsetWidth;
+  slot.classList.add(state);
+  slot.addEventListener('animationend', function done(event) {
+    const statuses = { punching: 'lunge', 'super-punch': 'super-lunge', shielding: 'shield', hit: 'recoil' };
+    if (event.animationName !== statuses[state]) return;
+    slot.classList.remove(state);
+    slot.removeEventListener('animationend', done);
+  });
+}
+
+function floatOver(slot, text, state) {
+  const effect = document.createElement('span');
+  effect.className = 'combat-effect ' + state;
+  effect.textContent = text;
+  slot.append(effect);
+  setTimeout(() => effect.remove(), 790);
+}
+
+function endBattle(call) {
+  clearInterval(matchTimer);
+  stopMusic();
+  if (dialog.open) dialog.close();
+  if (match.result.stopped) {
+    results();
+    return;
+  }
+  call.textContent = 'K.O.';
+  call.classList.add('ko');
+  const loser = 1 - match.result.winner;
+  views[loser].slot.classList.add('fallen');
+  views[match.result.winner].slot.classList.add('victory');
+  beep('finish');
+  setTimeout(results, 1300);
 }
 
 function answer(side, index) {
   const time = performance.now();
-  if (screen !== 'race' || time < match.started) return;
+  if (screen !== 'battle' || match.result || time < match.started) return;
   const feedback = match.answer(side, index, time);
   if (feedback) beep(feedback.correct ? 'correct' : 'wrong');
   updateBattle(time);
 }
 
-function boost(side) {
+function special(side) {
   const time = performance.now();
-  if (screen !== 'race' || time < match.started) return;
-  if (match.boost(side, time)) beep('boost');
+  if (screen !== 'battle' || match.result || time < match.started) return;
+  if (match.special(side, time)) beep('special');
   updateBattle(time);
 }
 
 function pause() {
   const time = performance.now();
-  if (time < match.started || match.pausedAt !== null) return;
+  if (time < match.started || match.result || match.pausedAt !== null) return;
   match.pause(time);
+  stopMusic();
   updateBattle(time);
-  if (screen === 'race') dialog.showModal();
+  if (!match.result) dialog.showModal();
 }
 
 function results() {
@@ -339,11 +433,11 @@ function results() {
   </div><div class="duel">${match.players.map((player, side) => {
     const { color, name, skin } = players[side];
     const total = player.correct + player.wrong + player.timeouts;
-    return `<section class="panel result-card ${color}"><div class="result-player">${racer(skin)}<h2>${sanitize(name)}</h2></div>
-      <dl><div><dt>能量</dt><dd>${Math.min(player.score, match.target)}</dd></div>
+    return `<section class="panel result-card ${color}"><div class="result-player">${fighterImage(skin)}<div><h2>${sanitize(name)}</h2><p>${fighters[skin].name}</p></div></div>
+      <dl><div><dt>剩余生命</dt><dd>${player.hp}</dd></div>
         <div><dt>正确率</dt><dd>${total ? Math.round(player.correct * 100 / total) : 0}%</dd></div>
         <div><dt>最高连对</dt><dd>${player.best}</dd></div></dl>
-      <p>答对 ${player.correct} · 答错 ${player.wrong} · 超时 ${player.timeouts}</p>
+      <p>答对 ${player.correct} · 答错 ${player.wrong} · 超时 ${player.timeouts} · 造成伤害 ${player.damage}</p>
       <h3>需要再练的词 <span>${player.missed.size}</span></h3>
       ${player.missed.size ? `<ul>${Array.from(player.missed.values(), ({ en, zh }) =>
         `<li><strong>${sanitize(en)}</strong><span>${sanitize(zh)}</span></li>`).join('')}</ul>` : '<p>这局暂无错词。</p>'}
@@ -357,7 +451,7 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('input', ({ target }) => {
   if (target.form?.id !== 'settings-form') return;
-  settings[target.name] = ['seconds', 'target'].includes(target.name) ? Number(target.value) : target.value;
+  settings[target.name] = ['seconds', 'maxHp'].includes(target.name) ? Number(target.value) : target.value;
 });
 
 document.addEventListener('submit', (event) => {
@@ -365,7 +459,7 @@ document.addEventListener('submit', (event) => {
   event.preventDefault();
   const values = new FormData(form);
   if (form.id === 'settings-form') {
-    for (const [name, value] of values) settings[name] = ['seconds', 'target'].includes(name) ? Number(value) : value;
+    for (const [name, value] of values) settings[name] = ['seconds', 'maxHp'].includes(name) ? Number(value) : value;
     play();
   } else if (form.id === 'list-form') {
     try {
@@ -376,6 +470,7 @@ document.addEventListener('submit', (event) => {
       next.splice(index < 0 ? next.length : index, index < 0 ? 0 : 1, { ...list, id });
       saveLists(next);
       settings.list = id;
+      listFilter = '自定义';
       listsPage();
     } catch (error) {
       const output = form.querySelector('#list-error');
@@ -393,6 +488,7 @@ document.addEventListener('click', async (event) => {
   switch (action) {
     case 'home': home(); break;
     case 'lists': listsPage(); break;
+    case 'filter': listFilter = id; listsPage(); break;
     case 'new': editorPage(); break;
     case 'edit': editorPage(id); break;
     case 'delete':
@@ -404,6 +500,7 @@ document.addEventListener('click', async (event) => {
     case 'import': document.querySelector('#import').click(); break;
     case 'export': exportLists(); break;
     case 'replay': play(); break;
+    case 'restart': play(); break;
     case 'pause': pause(); break;
     case 'resume': resume(); break;
     case 'quit': {
@@ -412,12 +509,13 @@ document.addEventListener('click', async (event) => {
       updateBattle(time);
       break;
     }
-    case 'boost': boost(Number(side)); break;
+    case 'special': special(Number(side)); break;
     case 'sound':
       sound = !sound;
       soundButton.setAttribute('aria-pressed', String(sound));
       soundButton.textContent = sound ? '音效开' : '音效';
       if (sound) beep('correct');
+      syncMusic();
       break;
     case 'fullscreen':
       try {
@@ -431,11 +529,11 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('pointerdown', (event) => {
-  if (event.pointerType !== 'touch' || screen !== 'race') return;
-  const button = event.target.closest('.answer, .boost');
+  if (event.pointerType !== 'touch' || screen !== 'battle') return;
+  const button = event.target.closest('.answer, .special');
   if (!button || button.disabled) return;
   event.preventDefault();
-  if (button.matches('.boost')) boost(Number(button.dataset.side));
+  if (button.matches('.special')) special(Number(button.dataset.side));
   else answer(Number(button.dataset.side), Number(button.dataset.answer));
 });
 
@@ -443,6 +541,7 @@ function resume() {
   const time = performance.now();
   match.resume(time);
   dialog.close();
+  syncMusic();
   updateBattle(time);
 }
 
@@ -452,14 +551,14 @@ dialog.addEventListener('cancel', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (screen !== 'race' || dialog.open || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (screen !== 'battle' || match.result || dialog.open || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     if (performance.now() >= match.started) pause();
     return;
   }
   const key = event.key.toUpperCase();
-  if (key === 'T' || key === 'Y') boost(Number(key === 'Y'));
+  if (key === 'G' || key === 'H') special(Number(key === 'H'));
   else keys.forEach((sequence, side) => {
     const index = sequence.indexOf(key);
     if (key.length === 1 && index >= 0) answer(side, index);
